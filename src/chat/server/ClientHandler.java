@@ -2,7 +2,6 @@ package chat.server;
 
 import chat.common.Log;
 import chat.common.Protocol;
-
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -11,6 +10,9 @@ import java.io.PrintWriter;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
+import javax.net.ssl.SSLException;
+import javax.net.ssl.SSLSession;
+import javax.net.ssl.SSLSocket;
 
 /**
  * Handles one connected client on its own thread:
@@ -41,10 +43,22 @@ public class ClientHandler implements Runnable {
              BufferedReader in = new BufferedReader(
                      new InputStreamReader(s.getInputStream(), StandardCharsets.UTF_8))) {
 
-            out = new PrintWriter(new OutputStreamWriter(s.getOutputStream(), StandardCharsets.UTF_8), true);
+                        // A timeout stops idle connections (or stalled handshakes) holding a slot forever.
+                        s.setSoTimeout(Protocol.JOIN_TIMEOUT_MS);
 
-            // Stage 1: join the chat. A timeout stops idle connections holding a slot forever.
-            s.setSoTimeout(Protocol.JOIN_TIMEOUT_MS);
+                        // Level 2: complete the TLS handshake here, on the client's own thread, so a slow
+                        // or failed handshake never blocks the accept loop. Log what was negotiated.
+                        if (s instanceof SSLSocket) {
+                            SSLSocket ssl = (SSLSocket) s;
+                            ssl.startHandshake();
+                            SSLSession session = ssl.getSession();
+                            Log.info("TLS handshake with " + remote + ": " + session.getProtocol()
+                                    + ", " + session.getCipherSuite());
+                        }
+            
+                        out = new PrintWriter(new OutputStreamWriter(s.getOutputStream(), StandardCharsets.UTF_8), true);
+            
+                        // Stage 1: join the chat.
             username = negotiateUsername(in);
             if (username == null) {
                 return;
@@ -75,6 +89,8 @@ public class ClientHandler implements Runnable {
             }
         } catch (SocketTimeoutException e) {
             Log.warn("Join timed out for " + remote);
+        } catch (SSLException e) {
+            Log.warn("TLS handshake failed with " + remote + ": " + e.getMessage());
         } catch (IOException e) {
             Log.warn("Connection lost with " + (username != null ? username : remote) + ": " + e.getMessage());
         } finally {
