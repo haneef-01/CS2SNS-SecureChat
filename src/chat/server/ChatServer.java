@@ -2,7 +2,6 @@ package chat.server;
 
 import chat.common.Log;
 import chat.common.Protocol;
-
 import java.io.IOException;
 import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
@@ -14,6 +13,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import javax.net.ssl.SSLServerSocket;
+import javax.net.ssl.SSLServerSocketFactory;
 
 /**
  * Group chat server. Accepts connections and hands each one to a
@@ -24,21 +25,23 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class ChatServer {
 
     private final int port;
+    private final boolean useTls;
     private final ClientRegistry registry = new ClientRegistry();
     private final ExecutorService pool = Executors.newFixedThreadPool(Protocol.MAX_CLIENTS);
     private final AtomicInteger connections = new AtomicInteger();
     private volatile boolean running = true;
     private ServerSocket serverSocket;
 
-    public ChatServer(int port) {
+    public ChatServer(int port, boolean useTls) {
         this.port = port;
+        this.useTls = useTls;
     }
 
     public void start() throws IOException {
         serverSocket = createServerSocket(port);
         Runtime.getRuntime().addShutdownHook(new Thread(this::stop));
-        Log.info("Chat server listening on port " + port + " (all network interfaces)");
-
+        Log.info("Chat server listening on port " + port + " (all network interfaces), "
+        + (useTls ? "TLS enabled " + String.join(",", Protocol.TLS_PROTOCOLS) : "PLAINTEXT - NOT ENCRYPTED"));
         while (running) {
             try {
                 Socket client = serverSocket.accept();
@@ -60,12 +63,20 @@ public class ChatServer {
     }
 
     /**
-     * Creates the listening socket. Kept separate so Level 2 can swap in an
-     * SSLServerSocket without touching the rest of the server.
+     * Creates the listening socket. With TLS on, this is an SSLServerSocket that
+     * uses the server's certificate and private key from the keystore given by
+     * the javax.net.ssl.keyStore system property. The rest of the server is unchanged:
+     * an SSLSocket is still a Socket, so ClientHandler reads and writes it the same way.
      */
-    protected ServerSocket createServerSocket(int port) throws IOException {
-        return new ServerSocket(port);
-    }
+        protected ServerSocket createServerSocket(int port) throws IOException {
+            if (!useTls) {
+                return new ServerSocket(port);
+            }
+            SSLServerSocketFactory factory = (SSLServerSocketFactory) SSLServerSocketFactory.getDefault();
+            SSLServerSocket sslServerSocket = (SSLServerSocket) factory.createServerSocket(port);
+            sslServerSocket.setEnabledProtocols(Protocol.TLS_PROTOCOLS);
+            return sslServerSocket;
+        }
 
     private void rejectFull(Socket client) {
         Log.warn("Server full, rejecting " + client.getRemoteSocketAddress());
@@ -101,16 +112,26 @@ public class ChatServer {
 
     public static void main(String[] args) {
         int port = Protocol.DEFAULT_PORT;
-        if (args.length > 0) {
-            try {
-                port = Integer.parseInt(args[0]);
-            } catch (NumberFormatException e) {
-                System.err.println("Port must be a number. Usage: ChatServer [port]");
-                System.exit(1);
+        boolean useTls = true;
+        for (String arg : args) {
+            if (arg.equalsIgnoreCase(Protocol.PLAIN_FLAG)) {
+                useTls = false;
+            } else {
+                try {
+                    port = Integer.parseInt(arg);
+                } catch (NumberFormatException e) {
+                    System.err.println("Usage: ChatServer [port] [--plain]");
+                    System.exit(1);
+                }
             }
         }
+        if (useTls && System.getProperty("javax.net.ssl.keyStore") == null) {
+            System.err.println("TLS needs a keystore. Start the server with ./run-server.sh "
+                    + "(or add -Djavax.net.ssl.keyStore=... -Djavax.net.ssl.keyStorePassword=...).");
+            System.exit(1);
+        }
         try {
-            new ChatServer(port).start();
+            new ChatServer(port, useTls).start();
         } catch (IOException e) {
             Log.error("Could not start server on port " + port + ": " + e.getMessage());
             System.exit(1);

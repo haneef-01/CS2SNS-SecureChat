@@ -20,6 +20,13 @@ public final class Protocol {
     public static final int DEFAULT_PORT = 6789;
     public static final String DEFAULT_HOST = "localhost";
 
+
+    // ---- Transport security (Level 2) ----
+    /** Only TLS 1.3 is allowed: older versions (SSLv3, TLS 1.0/1.1) have known weaknesses. */
+    public static final String[] TLS_PROTOCOLS = {"TLSv1.3"};
+    /** Command-line flag that turns TLS off (used only to capture plaintext traffic for Level 5). */
+    public static final String PLAIN_FLAG = "--plain";
+
     // ---- Limits (robustness) ----
     public static final int MAX_MESSAGE_LENGTH = 500;
     public static final int MAX_CLIENTS = 50;
