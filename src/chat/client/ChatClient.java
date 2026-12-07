@@ -1,7 +1,6 @@
 package chat.client;
 
 import chat.common.Protocol;
-
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -11,6 +10,11 @@ import java.net.ConnectException;
 import java.net.Socket;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
+import javax.net.ssl.SSLException;
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLSession;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.SSLSocketFactory;
 
 /**
  * Text-based chat client. One thread reads what the user types and sends it;
@@ -23,10 +27,12 @@ public class ChatClient {
 
     private final String host;
     private final int port;
+    private final boolean useTls;
 
-    public ChatClient(String host, int port) {
+    public ChatClient(String host, int port, boolean useTls) {
         this.host = host;
         this.port = port;
+        this.useTls = useTls;
     }
 
     public void start() throws IOException {
@@ -57,10 +63,29 @@ public class ChatClient {
         }
     }
 
-    /** Opens the connection. Level 2 swaps this for an SSLSocket. */
-    protected Socket createSocket(String host, int port) throws IOException {
-        return new Socket(host, port);
-    }
+    /**
+     * Opens the connection. With TLS on, the client:
+     *  - only allows TLS 1.3,
+     *  - checks the server's certificate against the truststore (javax.net.ssl.trustStore),
+     *  - checks the certificate was issued for the host we asked for (hostname verification),
+     * so a fake server cannot pretend to be the real one.
+     */
+        protected Socket createSocket(String host, int port) throws IOException {
+            if (!useTls) {
+                System.out.println("WARNING: plaintext mode - messages are NOT encrypted.");
+                return new Socket(host, port);
+            }
+            SSLSocketFactory factory = (SSLSocketFactory) SSLSocketFactory.getDefault();
+            SSLSocket socket = (SSLSocket) factory.createSocket(host, port);
+            socket.setEnabledProtocols(Protocol.TLS_PROTOCOLS);
+            SSLParameters params = socket.getSSLParameters();
+            params.setEndpointIdentificationAlgorithm("HTTPS"); // certificate must match the host name/IP
+            socket.setSSLParameters(params);
+            socket.startHandshake();
+            SSLSession session = socket.getSession();
+            System.out.println("Secure connection: " + session.getProtocol() + ", " + session.getCipherSuite());
+            return socket;
+        }
 
     private void listen(BufferedReader in) {
         try {
@@ -110,20 +135,33 @@ public class ChatClient {
     }
 
     public static void main(String[] args) {
-        String host = args.length > 0 ? args[0] : Protocol.DEFAULT_HOST;
+        String host = Protocol.DEFAULT_HOST;
         int port = Protocol.DEFAULT_PORT;
-        if (args.length > 1) {
-            try {
-                port = Integer.parseInt(args[1]);
-            } catch (NumberFormatException e) {
-                System.err.println("Port must be a number. Usage: ChatClient [host] [port]");
-                System.exit(1);
+        boolean useTls = true;
+        int position = 0;
+        for (String arg : args) {
+            if (arg.equalsIgnoreCase(Protocol.PLAIN_FLAG)) {
+                useTls = false;
+            } else if (position == 0) {
+                host = arg;
+                position++;
+            } else {
+                try {
+                    port = Integer.parseInt(arg);
+                } catch (NumberFormatException e) {
+                    System.err.println("Usage: ChatClient [host] [port] [--plain]");
+                    System.exit(1);
+                }
             }
         }
         try {
-            new ChatClient(host, port).start();
+            new ChatClient(host, port, useTls).start();
         } catch (ConnectException e) {
             System.err.println("Could not connect to " + host + ":" + port + " - is the server running and the port open?");
+        } catch (SSLException e) {
+            System.err.println("Secure connection failed: " + e.getMessage());
+            System.err.println("The server's certificate is not trusted, does not match '" + host
+                    + "', or the server is not using TLS.");
         } catch (UnknownHostException e) {
             System.err.println("Unknown host: " + host);
         } catch (IOException e) {
