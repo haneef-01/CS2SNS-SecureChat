@@ -25,14 +25,19 @@ public class ClientHandler implements Runnable {
 
     private final Socket socket;
     private final ClientRegistry registry;
+    private final UserStore users;
+    private final LoginGuard guard;
     private final Runnable onClose;
     private final String remote;
     private PrintWriter out;
     private volatile String username;
 
-    public ClientHandler(Socket socket, ClientRegistry registry, Runnable onClose) {
+    public ClientHandler(Socket socket, ClientRegistry registry, UserStore users,
+                        LoginGuard guard, Runnable onClose) {
         this.socket = socket;
         this.registry = registry;
+        this.users = users;
+        this.guard = guard;
         this.onClose = onClose;
         this.remote = socket.getRemoteSocketAddress().toString();
     }
@@ -59,7 +64,7 @@ public class ClientHandler implements Runnable {
                         out = new PrintWriter(new OutputStreamWriter(s.getOutputStream(), StandardCharsets.UTF_8), true);
             
                         // Stage 1: join the chat.
-            username = negotiateUsername(in);
+            username = authenticate(in);
             if (username == null) {
                 return;
             }
@@ -104,29 +109,68 @@ public class ClientHandler implements Runnable {
         }
     }
 
-    /** Keeps asking until the client sends a valid, unused name, or gives up after a few attempts. */
-    private String negotiateUsername(BufferedReader in) throws IOException {
-        for (int attempt = 1; attempt <= Protocol.MAX_NAME_ATTEMPTS; attempt++) {
-            send(Protocol.NAME_REQUEST);
-            String requested = in.readLine();
-            if (requested == null) {
-                return null; // client disconnected before joining
-            }
-            requested = Protocol.sanitise(requested);
+        /** A real hash of a throw-away password, so unknown usernames take as long to reject as real ones. */
+        private static final String DUMMY_HASH = PasswordHasher.hash("not-a-real-password".toCharArray());
 
-            if (!Protocol.isValidUsername(requested)) {
-                send(Protocol.errorLine("Invalid username. Use " + Protocol.USERNAME_RULE));
-            } else if (!registry.register(requested, this)) {
-                send(Protocol.errorLine("Username '" + requested + "' is already taken"));
-            } else {
-                send(Protocol.NAME_ACCEPTED + " " + requested);
-                return requested;
+        /**
+         * Level 3: log the user in. Always asks for both username and password and gives the
+         * same error whether the name or the password was wrong, so an attacker cannot find
+         * out which accounts exist. Wrong passwords count towards a lockout of that account.
+         */
+        private String authenticate(BufferedReader in) throws IOException {
+            for (int attempt = 1; attempt <= Protocol.MAX_LOGIN_ATTEMPTS; attempt++) {
+                send(Protocol.NAME_REQUEST);
+                String requested = in.readLine();
+                if (requested == null) {
+                    return null; // client disconnected before logging in
+                }
+                requested = Protocol.sanitise(requested);
+    
+                send(Protocol.PASS_REQUEST);
+                String password = in.readLine();
+                if (password == null) {
+                    return null;
+                }
+                char[] attemptChars = password.toCharArray();
+    
+                if (!Protocol.isValidUsername(requested) || !users.exists(requested)) {
+                    PasswordHasher.verify(attemptChars, DUMMY_HASH); // same work as a real check
+                    Log.warn("Failed login from " + remote + ": unknown user '" + requested + "'");
+                    send(Protocol.errorLine("Login failed: wrong username or password"));
+                    continue;
+                }
+    
+                long locked = guard.lockRemaining(requested);
+                if (locked > 0) {
+                    Log.warn("Login refused for locked account '" + requested + "' from " + remote);
+                    send(Protocol.errorLine("Account locked after too many failed logins. Try again in "
+                            + (locked / 1000 + 1) + " seconds"));
+                    continue;
+                }
+    
+                if (!PasswordHasher.verify(attemptChars, users.storedHash(requested))) {
+                    boolean nowLocked = guard.recordFailure(requested);
+                    Log.warn("Failed login for '" + requested + "' from " + remote + ": wrong password"
+                            + (nowLocked ? " - account LOCKED for " + LoginGuard.LOCK_MILLIS / 60000 + " minutes" : ""));
+                    send(Protocol.errorLine("Login failed: wrong username or password"));
+                    continue;
+                }
+                guard.recordSuccess(requested);
+    
+                String name = users.displayName(requested);
+                if (!registry.register(name, this)) {
+                    Log.warn("Second login for '" + name + "' from " + remote + " refused: already online");
+                    send(Protocol.errorLine("'" + name + "' is already logged in"));
+                    continue;
+                }
+                Log.info("Login OK for '" + name + "' from " + remote);
+                send(Protocol.NAME_ACCEPTED + " " + name);
+                return name;
             }
+            send(Protocol.errorLine("Too many failed logins. Disconnecting."));
+            Log.warn("Disconnected " + remote + " after " + Protocol.MAX_LOGIN_ATTEMPTS + " failed logins");
+            return null;
         }
-        send(Protocol.errorLine("Too many invalid attempts. Disconnecting."));
-        Log.warn("Gave up on " + remote + " after " + Protocol.MAX_NAME_ATTEMPTS + " invalid usernames");
-        return null;
-    }
 
     /** @return false if the client asked to leave. */
     private boolean handleCommand(String command) {

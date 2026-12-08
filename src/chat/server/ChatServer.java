@@ -9,6 +9,7 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Paths;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -27,14 +28,17 @@ public class ChatServer {
     private final int port;
     private final boolean useTls;
     private final ClientRegistry registry = new ClientRegistry();
+    private final UserStore users;
+    private final LoginGuard guard = new LoginGuard();
     private final ExecutorService pool = Executors.newFixedThreadPool(Protocol.MAX_CLIENTS);
     private final AtomicInteger connections = new AtomicInteger();
     private volatile boolean running = true;
     private ServerSocket serverSocket;
 
-    public ChatServer(int port, boolean useTls) {
+    public ChatServer(int port, boolean useTls, UserStore users) {
         this.port = port;
         this.useTls = useTls;
+        this.users = users;
     }
 
     public void start() throws IOException {
@@ -51,7 +55,7 @@ public class ChatServer {
                     continue;
                 }
                 Log.info("New connection from " + client.getRemoteSocketAddress());
-                pool.execute(new ClientHandler(client, registry, connections::decrementAndGet));
+                pool.execute(new ClientHandler(client, registry, users, guard, connections::decrementAndGet));
             } catch (SocketException e) {
                 if (running) {
                     Log.error("Socket error: " + e.getMessage());
@@ -131,7 +135,12 @@ public class ChatServer {
             System.exit(1);
         }
         try {
-            new ChatServer(port, useTls).start();
+            UserStore users = new UserStore(Paths.get(System.getProperty("chat.users", Protocol.DEFAULT_USERS_FILE)));
+            Log.info(users.size() + " registered account(s) loaded");
+            if (users.size() == 0) {
+                Log.warn("No accounts yet - nobody can log in. Add one with ./add-user.sh <name>");
+            }
+            new ChatServer(port, useTls, users).start();
         } catch (IOException e) {
             Log.error("Could not start server on port " + port + ": " + e.getMessage());
             System.exit(1);
