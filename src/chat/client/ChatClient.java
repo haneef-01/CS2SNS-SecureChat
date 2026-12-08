@@ -2,6 +2,7 @@ package chat.client;
 
 import chat.common.Protocol;
 import java.io.BufferedReader;
+import java.io.Console;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
@@ -10,6 +11,7 @@ import java.net.ConnectException;
 import java.net.Socket;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import javax.net.ssl.SSLException;
 import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLSession;
@@ -45,6 +47,10 @@ public class ChatClient {
                      new InputStreamReader(System.in, StandardCharsets.UTF_8))) {
 
             System.out.println("Connected to " + host + ":" + port);
+            // Level 3: log in first (username + hidden password), then start chatting.
+            if (!login(in, out, console)) {
+                return;
+            }
 
             Thread listener = new Thread(() -> listen(in), "server-listener");
             listener.setDaemon(true);
@@ -62,6 +68,53 @@ public class ChatClient {
             Thread.currentThread().interrupt();
         }
     }
+
+    /**
+     * Level 3: answers the server's login prompts on the main thread, before the listener
+     * starts, so the password can be typed without being shown on screen.
+     * @return true once the server accepts the login.
+     */
+        private boolean login(BufferedReader in, PrintWriter out, BufferedReader keyboard) throws IOException {
+            String line;
+            while ((line = in.readLine()) != null) {
+                String type = line.split(" ", 2)[0];
+                if (type.equals(Protocol.NAME_REQUEST)) {
+                    System.out.print("Username: ");
+                    System.out.flush();
+                    String name = keyboard.readLine();
+                    if (name == null) {
+                        return false;
+                    }
+                    out.println(name);
+                } else if (type.equals(Protocol.PASS_REQUEST)) {
+                    char[] password = readPassword(keyboard);
+                    if (password == null) {
+                        return false;
+                    }
+                    out.println(new String(password));
+                    Arrays.fill(password, '\0'); // wipe it from memory
+                } else {
+                    display(line);
+                    if (type.equals(Protocol.NAME_ACCEPTED)) {
+                        return true;
+                    }
+                }
+            }
+            System.out.println("Disconnected from server.");
+            return false;
+        }
+    
+        /** Hides the password while typing when running in a real terminal. */
+        private static char[] readPassword(BufferedReader keyboard) throws IOException {
+            Console console = System.console();
+            if (console != null) {
+                return console.readPassword("Password: ");
+            }
+            System.out.print("Password: ");
+            System.out.flush();
+            String line = keyboard.readLine();
+            return line == null ? null : line.toCharArray();
+        }
 
     /**
      * Opens the connection. With TLS on, the client:
