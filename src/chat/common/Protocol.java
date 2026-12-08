@@ -30,13 +30,16 @@ public final class Protocol {
     // ---- Limits (robustness) ----
     public static final int MAX_MESSAGE_LENGTH = 500;
     public static final int MAX_CLIENTS = 50;
-    public static final int MAX_NAME_ATTEMPTS = 5;
+    public static final int MAX_LOGIN_ATTEMPTS = 3;      // per connection (Level 3)
+    public static final int MIN_PASSWORD_LENGTH = 8;
+    public static final String DEFAULT_USERS_FILE = "data/users.txt";
     public static final int JOIN_TIMEOUT_MS = 60_000;
     public static final String USERNAME_RULE = "3-16 characters: letters, numbers or _";
     private static final String USERNAME_PATTERN = "[A-Za-z0-9_]{3,16}";
 
     // ---- Server -> client message types ----
     public static final String NAME_REQUEST = "NAMEREQ";
+    public static final String PASS_REQUEST = "PASSREQ";
     public static final String NAME_ACCEPTED = "NAMEOK";
     public static final String CHAT = "MSG";
     public static final String SYSTEM = "SYS";

@@ -98,3 +98,31 @@ Each entry: date | level/step | what we observed | why it matters | report secti
 - 2026-12-07 | L2 test 3 (untrusted) | Client started without the truststore (java -cp out chat.client.ChatClient): "Secure connection failed: PKIX path building failed ... unable to find valid certification path to requested target". Server side logged "TLS handshake failed with /127.0.0.1:58474: Received fatal alert: certificate_unknown" (the client aborted the handshake). Screenshot: L2-test3-untrusted.png | Client refuses a certificate it cannot verify; this is what stops a fake/man-in-the-middle server. | L2 testing
 - 2026-12-07 | L2 test 4 (wrong host) | Mac IP from `ipconfig getifaddr en0` = 10.76.139.108. ./run-client.sh 10.76.139.108 -> "Secure connection failed: No subject alternative names matching IP address 10.76.139.108 found". Server logged a connection from /10.76.139.108:58528 then "certificate_unknown". Screenshot: L2-test4-wrong-host.png | Hostname verification works: same trusted cert is refused when the address is not in its SAN. Preview of the Level 4 fix: ./make-certs.sh <server IP>. | L2 testing, L4 challenges
 - 2026-12-07 | L2 test 5 (plain mode, first try) | ./run-server.sh --plain logged "PLAINTEXT - NOT ENCRYPTED"; client printed "WARNING: plaintext mode - messages are NOT encrypted." Username "hey whatsup" rejected (space), then no name entered, server logged "Join timed out" after 60s and disconnected the client. Needs a rerun with a valid name + one message. | --plain switch works for Level 5 capture. | L2 testing, L5 method
+
+## Level 3 - threat analysis and choice (2026-12-08)
+
+Threats considered (STRIDE + Week 3/5 lecture attacks), against the system after Level 2:
+| Threat | STRIDE | Status after L1/L2 | Pick? |
+|---|---|---|---|
+| Eavesdropping on messages | Information disclosure | Fixed by TLS (L2); excluded by brief | No |
+| Message tampering / MITM changing data | Tampering | Fixed by TLS: AES-GCM integrity tag + certificate & hostname check | No (repeats L2) |
+| Fake server (server spoofing) | Spoofing | Fixed by certificate + truststore + hostname verification (L2 tests 3-4) | No |
+| Replay of captured traffic | Tampering | TLS record sequence numbers + per-session keys | No |
+| USER IMPERSONATION: anyone types any free name (e.g. "Muhammad" while he is offline) and everyone trusts the messages; also anyone who finds the IP can join the "private" group | Spoofing (+ unauthorised access) | NOT fixed: TLS authenticates the server only, never the users | YES |
+| DoS: connection flooding (cf. SYN flood lecture), stalled handshakes, message spam | Denial of service | Partly handled: 50-client cap, 60s join timeout (seen in L2 test 2b), 500-char limit; no per-user rate limit | Alternative; residual risk |
+| Repudiation ("I never sent that") | Repudiation | Server logs joins, not message content; no signatures | Low impact |
+| Elevation of privilege | Elevation | No admin roles in the chat | N/A |
+| Password guessing / brute force | Spoofing | Only exists once passwords exist; handled inside the L3 control (lockout) | Part of L3 |
+
+Why impersonation: (1) not covered by TLS (server-only authentication, no client certs); (2) it breaks a core Level 1 requirement, that each message shows the sender's identity; (3) realistic impact: social engineering ("Muhammad: send me the code"), joining a group meant to be confidential; (4) the control gives clear pass/fail tests; (5) builds on L2: the password travels inside the TLS tunnel; (6) depth for 70+: salted slow hashing, constant-time compare, no user enumeration, lockout. Alternatives considered: mutual TLS client certificates (strong, but per-user certificate distribution is heavy and repeats L2 tech); rate limiting (DoS) is harder to demonstrate convincingly on one machine and is already partly mitigated.
+
+## Level 3 - design (control: authenticated login for a closed group)
+
+- Accounts created only by the server admin: `./add-user.sh <name>` (UserAdmin tool, password typed twice, min 8 chars, hidden input). Stored in data/users.txt (gitignored) as name:iterations:salt:hash.
+- PasswordHasher: PBKDF2-HMAC-SHA256, 600,000 iterations (OWASP 2023), random 16-byte salt per user (SecureRandom), 256-bit hash, compared with MessageDigest.isEqual (constant time). Passwords never stored or logged.
+- Login protocol: server sends NAMEREQ then PASSREQ; replies NAMEOK or ERR. Same error "wrong username or password" for unknown user and wrong password; unknown users still cost one PBKDF2 run (DUMMY_HASH) so timing gives no hint (no user enumeration).
+- LoginGuard: 5 wrong passwords for an account -> account locked 5 minutes. Max 3 login attempts per connection. Already-online account cannot log in a second time.
+- Client: logs in on the main thread before starting the listener; password read with Console.readPassword (not echoed) and wiped from memory after sending.
+- Server logs every failed login, lockout and refused second login (audit trail).
+- Known limitations to state: lockout message reveals an account exists; lockout can be abused to lock someone out (DoS on an account); passwords only as strong as users choose; in --plain mode the password is visible on the wire (used deliberately in the L5 capture).
+- Dev pre-check (Claude, 2026-12-08): accounts Alice/Bob created; too-short and mismatched passwords rejected; users.txt shows only salted hashes; logins OK over TLS; wrong password and unknown user both "Login failed: wrong username or password"; second login as online Alice refused; 5 wrong passwords -> "account LOCKED for 5 minutes", then even the correct password refused "Try again in 300 seconds".
