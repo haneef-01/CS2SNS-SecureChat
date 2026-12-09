@@ -142,3 +142,11 @@ Why impersonation: (1) not covered by TLS (server-only authentication, no client
 - L3 T6 unlock | At 15:09:43 still locked ("32 seconds"); at 15:10:39 after the 5 minutes, "Login OK for 'Tester'", "Tester joined (3 online)", message sent. Screenshot: L3-test6-unlock.png
 - Side observation | Idle clients at the login prompt were dropped with "Join timed out" after 60s (61829, 61843, 61864, 61914): the Level 1 timeout also limits how long an attacker can hold a login slot.
 - Limitations to state in report: lock state is in memory (server restart clears it); lockout can be abused to lock a real user out for 5 minutes (account DoS); lockout message reveals the account exists; password strength only enforced as min 8 chars; self-registration impossible by design (admin must add users).
+
+## Status checkpoint (2026-12-08)
+- Done: Level 1 (8/8 tests), Level 2 (5 tests), Level 3 (6 tests), all committed. Threat analysis + design notes written.
+- Plan: meet Oswald 9 or 10 Dec for Level 4 (two Macs, hotspot fallback, make-certs.sh <server IP>, give Oswald only client-truststore.p12, pf firewall allowing only 6789 from his IP, blocked-then-allowed evidence, nmap scan). Level 5 captures (plaintext --plain + TLS) done in the same session, across both laptops; lo0 capture is the fallback.
+- Before captures: change Muhammad/Oswald to throwaway test passwords (they will be visible in the plaintext capture).
+- Then: report 11-13 Dec, video 13-14 Dec, submit 15 Dec (deadline 17 Dec 23:59).
+- 2026-12-09 | L4 prep | Claude created firewall/pf-blocked.conf (default deny inbound) and firewall/pf-securechat.conf (default deny + pass only TCP 6789 from the client laptop's IP) for macOS pf. Reason for pf: the macOS Application Firewall (System Settings > Network > Firewall) is per-application, so it cannot restrict by port or source IP; the brief asks to allow chat traffic while restricting unnecessary ports. | Level 4 configuration files (note Claude wrote them, for the AI statement). | L4 method, challenges
+- 2026-12-09 | L4 plan | Recommended Oswald's Mac is the SERVER (he owns Level 4): he runs make-certs.sh with his IP, add-user.sh for the accounts, the pf firewall and the server; Haneef's Mac is the client and gets only client-truststore.p12. Use a phone hotspot if university Wi-Fi blocks laptop-to-laptop traffic.
