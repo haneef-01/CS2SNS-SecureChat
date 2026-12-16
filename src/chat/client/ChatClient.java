@@ -23,7 +23,9 @@ import javax.net.ssl.SSLSocketFactory;
  * a second "listener" thread prints everything the server sends, so incoming
  * messages appear even while the user is typing.
  *
- * Usage: java -cp out chat.client.ChatClient [host] [port]
+ * Usage: ./run-client.sh [host] [port] [--plain]
+ *   (or java -Djavax.net.ssl.trustStore=... -Djavax.net.ssl.trustStorePassword=...
+ *         -cp out chat.client.ChatClient [host] [port] [--plain])
  */
 public class ChatClient {
 

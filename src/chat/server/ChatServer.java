@@ -21,7 +21,9 @@ import javax.net.ssl.SSLServerSocketFactory;
  * Group chat server. Accepts connections and hands each one to a
  * ClientHandler running on a fixed-size thread pool.
  *
- * Usage: java -cp out chat.server.ChatServer [port]
+ * Usage: ./run-server.sh [port] [--plain]
+ *   (or java -Djavax.net.ssl.keyStore=... -Djavax.net.ssl.keyStorePassword=...
+ *         -cp out chat.server.ChatServer [port] [--plain])
  */
 public class ChatServer {
 

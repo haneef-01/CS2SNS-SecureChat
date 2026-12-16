@@ -16,7 +16,7 @@ import javax.net.ssl.SSLSocket;
 
 /**
  * Handles one connected client on its own thread:
- *   1. asks for a unique, valid username (joining the group chat)
+ *   1. logs the user in (username + password, Level 3) and joins the group chat
  *   2. relays every message the user posts to all users
  *   3. cleans up and announces the departure when the user leaves,
  *      whether they typed /quit or their connection simply dropped.
